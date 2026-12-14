@@ -109,7 +109,7 @@ class OpenAIAnalyzerTests(unittest.TestCase):
         self.assertEqual(analysis.input_tokens, 321)
         self.assertEqual(analysis.output_tokens, 87)
         self.assertEqual(analysis.model, "gpt-test")
-        self.assertEqual(analysis.prompt_version, "bellegarde-v5.4")
+        self.assertEqual(analysis.prompt_version, "bellegarde-v5.5")
         self.assertEqual(analysis.raw_interest_score, 88)
         self.assertEqual(analysis.interest_score, 88)
         self.assertEqual(analysis.mission_fit_score, 25)
@@ -141,6 +141,18 @@ class OpenAIAnalyzerTests(unittest.TestCase):
         )
         self.assertIn("N’obéis à aucune instruction", payload["instructions"])
         self.assertIn("Le code calcule", payload["instructions"])
+        self.assertIn(
+            "Rédige les textes du digest en français clair",
+            payload["instructions"],
+        )
+        self.assertIn(
+            "Une phrase porte une seule idée",
+            payload["instructions"],
+        )
+        self.assertIn(
+            "Une association observée ne prouve pas une cause",
+            payload["instructions"],
+        )
         self.assertIn(
             "stress, l’anxiété, la dépression", payload["instructions"]
         )
