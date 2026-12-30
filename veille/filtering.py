@@ -72,7 +72,12 @@ CIRCULAR_TOPIC = (
     r"food waste|gaspillage|compost\w*|refill\w*|"
     r"(?:product|clothing|clothes|furniture|tool) (?:sharing|donation)\w*|"
     r"(?:reducing|reduction in) (?:purchases|shopping)|"
-    r"r[ée]duction des achats|allongement de la dur[ée]e de vie)\b"
+    r"r[ée]duction des achats|allongement de la dur[ée]e de vie|"
+    r"sustainable (?:mobility|transport|food|diets?|consumption)|"
+    r"public transport|active travel|cycling|walking|car sharing|"
+    r"plant[- ]based (?:food|diets?|meals?)|organic food|"
+    r"mobilit[ée] durable|transports? en commun|alimentation durable|"
+    r"consommation responsable)\b"
 )
 CIRCULAR_PRACTICE = (
     r"\b(?:second[- ]hand (?:buying|purchas\w*|shopping|clothing purchas\w*)|"
@@ -126,7 +131,7 @@ class BehavioralScienceFilter:
                 and re.search(HUMAN_SUBJECT_CONTEXT, text)
             ):
                 score = max(score, 2)
-                reasons.append("pratique circulaire ou sobriété énergétique")
+                reasons.append("pratique de transition écologique")
 
         if score >= 5:
             priority = PublicationPriority.HIGH

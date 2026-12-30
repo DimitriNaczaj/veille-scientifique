@@ -109,7 +109,7 @@ class OpenAIAnalyzerTests(unittest.TestCase):
         self.assertEqual(analysis.input_tokens, 321)
         self.assertEqual(analysis.output_tokens, 87)
         self.assertEqual(analysis.model, "gpt-test")
-        self.assertEqual(analysis.prompt_version, "bellegarde-v5.5")
+        self.assertEqual(analysis.prompt_version, "bellegarde-v5.6")
         self.assertEqual(analysis.raw_interest_score, 88)
         self.assertEqual(analysis.interest_score, 88)
         self.assertEqual(analysis.mission_fit_score, 25)
@@ -467,6 +467,39 @@ class OpenAIAnalyzerTests(unittest.TestCase):
         result["scores"]["actionability"] = 15
         priority, _, _, _ = OpenAIAnalyzer._classify(result)
         self.assertIs(priority, PublicationPriority.WATCH)
+
+    def test_secondary_topics_and_intentions_cannot_be_high(self):
+        for scope in ("transition_strategy", "behavioral_intention", "exceptional_contribution"):
+            with self.subTest(scope=scope):
+                result = analysis_result(scope=scope)
+                priority, score, _, rules = OpenAIAnalyzer._classify(result)
+                self.assertIs(priority, PublicationPriority.WATCH)
+                self.assertLessEqual(score, 79)
+                self.assertIn(scope, rules)
+
+    def test_exceptional_contribution_requires_documented_evidence(self):
+        result = analysis_result(scope="exceptional_contribution", evidence_quality="unknown")
+        priority, _, _, _ = OpenAIAnalyzer._classify(result)
+        self.assertIs(priority, PublicationPriority.EXCLUDED)
+        result = analysis_result(scope="exceptional_contribution", flags={"non_systematic_review": True})
+        priority, _, _, _ = OpenAIAnalyzer._classify(result)
+        self.assertIs(priority, PublicationPriority.EXCLUDED)
+
+    def test_exceptional_contribution_can_be_retained_despite_low_mission_fit(self):
+        result = analysis_result(
+            scope="exceptional_contribution",
+            scores={
+                "mission_fit": 5,
+                "scientific_robustness": 25,
+                "actionability": 0,
+                "generalizability": 9,
+                "novelty": 8,
+            },
+        )
+        priority, score, _, rules = OpenAIAnalyzer._classify(result)
+        self.assertIs(priority, PublicationPriority.WATCH)
+        self.assertEqual(score, 47)
+        self.assertIn("exceptional_contribution", rules)
 
     def test_out_of_scope_work_is_excluded(self):
         result = analysis_result(scope="out_of_scope")

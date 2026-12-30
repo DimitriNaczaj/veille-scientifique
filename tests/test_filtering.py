@@ -28,6 +28,8 @@ class BehavioralScienceFilterTests(unittest.TestCase):
             "Freins au tri des déchets",
             "Tool sharing among residents",
             "Reducing purchases among consumers",
+            "Public transport use among residents",
+            "Plant-based diets among households",
         ):
             with self.subTest(title=title):
                 assessed = BehavioralScienceFilter().assess(publication(title))
