@@ -1,3 +1,8 @@
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -6,6 +11,77 @@ ROOT = Path(__file__).parents[1]
 
 
 class PrivateInstallerTests(unittest.TestCase):
+    def test_existing_install_updates_without_input_or_messaging(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            install = root / "install"
+            install.mkdir()
+            (install / ".veille-installation").touch()
+            config = (ROOT / "veille-scientifique.ini.example").read_text(encoding="utf-8")
+            (install / "veille-scientifique.ini").write_text(config, encoding="utf-8")
+            secrets = (
+                "SCIENCE_DIGEST_MAIL_PASSWORD=example\n"
+                "SCIENCE_DIGEST_FEEDBACK_SECRET=feedback\n"
+                "SCIENCE_DIGEST_LINKEDIN_SECRET=linkedin\n"
+            )
+            (install / "secrets.env").write_text(secrets, encoding="utf-8")
+            state = root / "installer.env"
+            state.write_text(
+                f"INSTALL_ROOT={install}\nPYTHON_BIN={sys.executable}\n",
+                encoding="utf-8",
+            )
+
+            # The downloaded fixture supports migration and local tests only.
+            # Any attempt to contact IMAP, SMTP or run a daily digest fails.
+            source = root / "archive-source"
+            (source / "veille").mkdir(parents=True)
+            (source / "tests").mkdir()
+            (source / "tests" / "test_fixture.py").write_text(
+                "import unittest\nclass Fixture(unittest.TestCase):\n"
+                "    def test_ok(self): pass\n", encoding="utf-8"
+            )
+            (source / "scripts").mkdir()
+            (source / "pyproject.toml").touch()
+            (source / "veille" / "__init__.py").write_text(
+                '__version__ = "test-version"\n', encoding="utf-8"
+            )
+            (source / "veille" / "__main__.py").write_text(
+                'import sys\nassert sys.argv[1] == "migrate-secrets"\n', encoding="utf-8"
+            )
+            for script in (ROOT / "scripts").glob("*.sh"):
+                (source / "scripts" / script.name).touch()
+            archive = root / "fixture.tar.gz"
+            with tarfile.open(archive, "w:gz") as stream:
+                stream.add(source, arcname="fixture")
+            curl = root / "curl"
+            curl.write_text(
+                '#!/bin/sh\nwhile [ "$1" != "--output" ]; do shift; done\n'
+                'cp "$FIXTURE_ARCHIVE" "$2"\n',
+                encoding="utf-8",
+            )
+            curl.chmod(0o700)
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts" / "install-nas.sh")],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                    "WIZARD_STATE_FILE": str(state),
+                    "FIXTURE_ARCHIVE": str(archive),
+                },
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Version installée : test-version", result.stdout)
+            self.assertNotIn("Diagnostics de la boîte", result.stdout)
+            self.assertNotIn("Recette quotidienne isolée", result.stdout)
+            self.assertNotIn("Adresses du digest", result.stdout)
+            self.assertEqual((install / "secrets.env").read_text(encoding="utf-8"), secrets)
+            self.assertEqual((install / "veille-scientifique.ini").read_text(encoding="utf-8"), config)
+            self.assertTrue((install / "DSM_TASK_COMMAND.txt").is_file())
+
     def test_installer_prepares_elsevier_key_without_embedding_it_in_config(self):
         script = (ROOT / "scripts" / "install-nas.sh").read_text(
             encoding="utf-8"

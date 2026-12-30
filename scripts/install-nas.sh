@@ -229,7 +229,26 @@ print(", ".join(addresses))
 ' "$1" "$2"
 }
 
-banner "Installation NAS · Veille scientifique Bellegarde"
+DEFAULT_INSTALL_ROOT="/volume1/Bellegarde/veille-scientifique"
+SAVED_INSTALL_ROOT=$(_existing INSTALL_ROOT || true)
+INSTALL_ROOT=${SAVED_INSTALL_ROOT:-$DEFAULT_INSTALL_ROOT}
+UPDATE_MODE=false
+case "${1:-}" in
+  "")
+    if [[ -f "$INSTALL_ROOT/.veille-installation" && -f "$INSTALL_ROOT/veille-scientifique.ini" && -s "$INSTALL_ROOT/secrets.env" ]]; then
+      UPDATE_MODE=true
+      TOTAL_STAGES=6
+    fi
+    ;;
+  --configure) ;;
+  *) warn "Usage : bash install-nas.sh [--configure]"; exit 1 ;;
+esac
+[[ "$#" -le 1 ]] || { warn "Usage : bash install-nas.sh [--configure]"; exit 1; }
+if [[ "$UPDATE_MODE" == true ]]; then
+  say "Mise à jour automatique : $INSTALL_ROOT"
+else
+  banner "Installation NAS · Veille scientifique Bellegarde"
+fi
 
 stage "Pré-requis du NAS"
 say "Vérification de Bash, Python 3.8+, SQLite, TLS et des outils d’installation."
@@ -241,6 +260,7 @@ command -v curl >/dev/null 2>&1 || {
 }
 PYTHON_BIN=""
 for candidate in \
+  "$(_existing PYTHON_BIN || true)" \
   "$(command -v python3.9 2>/dev/null || true)" \
   "$(command -v python3 2>/dev/null || true)" \
   /var/packages/py3k/target/usr/local/bin/python3 \
@@ -265,8 +285,10 @@ chmod 600 "$ENV_FILE"
 say "Python et les modules requis sont disponibles."
 
 stage "Dossier d’installation"
-ask INSTALL_ROOT "Dossier cible [Entrée = /volume1/Bellegarde/veille-scientifique] :"
-INSTALL_ROOT=${INSTALL_ROOT:-/volume1/Bellegarde/veille-scientifique}
+if [[ "$UPDATE_MODE" == false ]]; then
+  ask INSTALL_ROOT "Dossier cible [Entrée = /volume1/Bellegarde/veille-scientifique] :"
+  INSTALL_ROOT=${INSTALL_ROOT:-$DEFAULT_INSTALL_ROOT}
+fi
 [[ "$INSTALL_ROOT" == /* ]] || { warn "Le dossier cible doit être absolu."; exit 1; }
 [[ "$INSTALL_ROOT" != "/" && ! "$INSTALL_ROOT" =~ ^/volume[0-9]+$ ]] || {
   warn "Dossier cible trop large : $INSTALL_ROOT"
@@ -277,7 +299,9 @@ INSTALL_ROOT=${INSTALL_ROOT:-/volume1/Bellegarde/veille-scientifique}
   exit 1
 }
 say "Cible : $INSTALL_ROOT"
-confirm "Créer ou mettre à jour ce dossier ?" || { warn "Installation annulée."; exit 1; }
+if [[ "$UPDATE_MODE" == false ]]; then
+  confirm "Créer ou mettre à jour ce dossier ?" || { warn "Installation annulée."; exit 1; }
+fi
 mkdir -p "$INSTALL_ROOT" || {
   warn "Impossible d’écrire dans $INSTALL_ROOT. Vérifiez les permissions DSM."
   exit 1
@@ -375,7 +399,9 @@ stage "Configuration privée"
 CONFIG_PATH="$INSTALL_ROOT/veille-scientifique.ini"
 SECRETS_PATH="$INSTALL_ROOT/secrets.env"
 REUSE_CONFIG=false
-if [[ -f "$CONFIG_PATH" ]] && confirm "Réutiliser la configuration privée existante ?"; then
+if [[ "$UPDATE_MODE" == true ]]; then
+  REUSE_CONFIG=true
+elif [[ -f "$CONFIG_PATH" ]] && confirm "Réutiliser la configuration privée existante ?"; then
   REUSE_CONFIG=true
 fi
 if [[ "$REUSE_CONFIG" == false ]]; then
@@ -435,7 +461,7 @@ if [[ "$REUSE_CONFIG" == false ]]; then
   write_env DIGEST_RECIPIENT "$DIGEST_RECIPIENT"
   chmod 600 "$ENV_FILE"
   unset MAIL_PASSWORD
-else
+elif [[ "$UPDATE_MODE" == false ]]; then
   MAIL_USERNAME=$("$PYTHON_BIN" -c \
     'import configparser, sys; c=configparser.ConfigParser(interpolation=None); c.read(sys.argv[1], encoding="utf-8"); print(c.get("imap", "username"))' \
     "$CONFIG_PATH")
@@ -467,6 +493,8 @@ with open(path, "w", encoding="utf-8") as stream:
     config.write(stream)
 ' "$CONFIG_PATH" "$DIGEST_RECIPIENT"
   say "Destinataires du digest et expéditeurs autorisés synchronisés."
+else
+  say "Configuration et destinataires existants conservés."
 fi
 if ! grep -q '^\[backfill\]$' "$CONFIG_PATH"; then
   {
@@ -592,49 +620,54 @@ stage "Tests automatisés"
 say "Exécution des tests synthétiques, sans réseau ni envoi."
 (
   cd "$INSTALL_ROOT"
-  "$PYTHON_BIN" -m unittest discover -s tests -v
+  "$PYTHON_BIN" -m unittest discover -s tests
   "$PYTHON_BIN" -m compileall -q veille tests
 )
 say "Les tests automatisés sont réussis."
 
-stage "Diagnostics de la boîte"
-say "IMAP sera ouvert en lecture seule. SMTP s’authentifiera sans envoyer de message."
-(
-  cd "$INSTALL_ROOT"
-  "$PYTHON_BIN" -m veille test-imap --config "$CONFIG_PATH"
-  "$PYTHON_BIN" -m veille test-smtp --config "$CONFIG_PATH"
-)
-say "IMAP et SMTP sont accessibles depuis le NAS."
+SMOKE_ROOT=""
+if [[ "$UPDATE_MODE" == false ]]; then
+  stage "Diagnostics de la boîte"
+  say "IMAP sera ouvert en lecture seule. SMTP s’authentifiera sans envoyer de message."
+  (
+    cd "$INSTALL_ROOT"
+    "$PYTHON_BIN" -m veille test-imap --config "$CONFIG_PATH"
+    "$PYTHON_BIN" -m veille test-smtp --config "$CONFIG_PATH"
+  )
+  say "IMAP et SMTP sont accessibles depuis le NAS."
 
-stage "Recette quotidienne isolée"
-say "Une base temporaire distincte va ignorer l’historique et n’enverra aucun courriel."
-SMOKE_ROOT="$INSTALL_ROOT/smoke/run-$(date +%Y%m%d-%H%M%S)-$$"
-mkdir -p "$SMOKE_ROOT/inbox" "$SMOKE_ROOT/out"
-(
-  cd "$INSTALL_ROOT"
-  "$PYTHON_BIN" -m veille daily \
-    --config "$CONFIG_PATH" \
-    --inbox "$SMOKE_ROOT/inbox" \
-    --database "$SMOKE_ROOT/veille.sqlite" \
-    --output "$SMOKE_ROOT/out/digest.html" \
-    --sync-limit 1 \
-    --initial-mode latest \
-    --enrichment-limit 1 \
-    --ai-limit 0 \
-    --no-ai \
-    --no-feedback \
-    --no-linkedin \
-    --no-send
-)
-[[ -f "$SMOKE_ROOT/out/digest.html" ]] || {
-  warn "Le digest de recette n’a pas été généré."
-  exit 1
-}
-say "Recette réussie : $SMOKE_ROOT/out/digest.html"
+  stage "Recette quotidienne isolée"
+  say "Une base temporaire distincte va ignorer l’historique et n’enverra aucun courriel."
+  SMOKE_ROOT="$INSTALL_ROOT/smoke/run-$(date +%Y%m%d-%H%M%S)-$$"
+  mkdir -p "$SMOKE_ROOT/inbox" "$SMOKE_ROOT/out"
+  (
+    cd "$INSTALL_ROOT"
+    "$PYTHON_BIN" -m veille daily \
+      --config "$CONFIG_PATH" \
+      --inbox "$SMOKE_ROOT/inbox" \
+      --database "$SMOKE_ROOT/veille.sqlite" \
+      --output "$SMOKE_ROOT/out/digest.html" \
+      --sync-limit 1 \
+      --initial-mode latest \
+      --enrichment-limit 1 \
+      --ai-limit 0 \
+      --no-ai \
+      --no-feedback \
+      --no-linkedin \
+      --no-send
+  )
+  [[ -f "$SMOKE_ROOT/out/digest.html" ]] || {
+    warn "Le digest de recette n’a pas été généré."
+    exit 1
+  }
+  say "Recette réussie : $SMOKE_ROOT/out/digest.html"
+fi
 
 stage "Courriel de contrôle et prochaine étape"
 say "La tâche quotidienne DSM ne sera pas créée ni activée par cet assistant."
-if confirm "Envoyer maintenant un unique courriel SMTP de contrôle à la boîte scientifique ?"; then
+if [[ "$UPDATE_MODE" == true ]]; then
+  say "Les diagnostics de messagerie sont disponibles avec --configure."
+elif confirm "Envoyer maintenant un unique courriel SMTP de contrôle à la boîte scientifique ?"; then
   (
     cd "$INSTALL_ROOT"
     "$PYTHON_BIN" -m veille test-smtp --config "$CONFIG_PATH" --send-test
@@ -658,15 +691,21 @@ CLASSIFY_COMMAND_FILE="$INSTALL_ROOT/CLASSIFY_COMMAND.txt"
 printf "VEILLE_ROOT='%s' PYTHON_BIN='%s' '%s/scripts/run-classify.sh'\n" \
   "$INSTALL_ROOT" "$PYTHON_BIN" "$INSTALL_ROOT" > "$CLASSIFY_COMMAND_FILE"
 chmod 600 "$CLASSIFY_COMMAND_FILE"
-step "Après sécurisation des secrets, ouvrez DSM → Panneau de configuration → Planificateur de tâches."
-step "Créez une tâche définie par l’utilisateur et copiez la commande de $TASK_COMMAND_FILE."
-step "Créez une seconde tâche toutes les cinq minutes avec la commande de $LINKEDIN_TASK_COMMAND_FILE."
-warn "N’activez pas encore cette tâche : nous sécuriserons d’abord le mot de passe et ajouterons les clés OpenAI et Elsevier."
+if [[ "$UPDATE_MODE" == false ]]; then
+  step "Après sécurisation des secrets, ouvrez DSM → Panneau de configuration → Planificateur de tâches."
+  step "Créez une tâche définie par l’utilisateur et copiez la commande de $TASK_COMMAND_FILE."
+  step "Créez une seconde tâche toutes les cinq minutes avec la commande de $LINKEDIN_TASK_COMMAND_FILE."
+  warn "N’activez pas encore cette tâche : nous sécuriserons d’abord le mot de passe et ajouterons les clés OpenAI et Elsevier."
+fi
 
 finish
 note "Installation : $INSTALL_ROOT"
 note "Configuration privée : $CONFIG_PATH"
-note "Dernière recette : $SMOKE_ROOT"
+if [[ -n "$SMOKE_ROOT" ]]; then
+  note "Dernière recette : $SMOKE_ROOT"
+fi
+INSTALLED_VERSION=$(cd "$INSTALL_ROOT" && "$PYTHON_BIN" -c 'import veille; print(veille.__version__)')
+note "Version installée : $INSTALLED_VERSION"
 note "Commande DSM préparée : $TASK_COMMAND_FILE"
 note "Commande DSM de rattrapage préparée : $BACKFILL_TASK_COMMAND_FILE"
 note "Commande de classement préparée : $CLASSIFY_COMMAND_FILE"

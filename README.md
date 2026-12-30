@@ -442,8 +442,12 @@ L’assistant détecte Python 3.9, télécharge le projet, crée les dossiers, d
 mot de passe sans l’afficher, l’isole dans `secrets.env` en mode `600`, exécute les
 tests, vérifie IMAP/SMTP et lance une recette `--no-ai --no-send` dans une base
 séparée. L’INI ne contient alors que le nom de la variable d’environnement. Il ne
-crée et n’active aucune tâche planifiée. Une relance réutilise le dossier et peut
-conserver la configuration privée existante. Lors d’une mise à jour, il ajoute si
+crée et n’active aucune tâche planifiée. Sur une installation déjà configurée,
+la même commande lance une mise à jour automatique sans confirmation : le dossier,
+Python, les destinataires et les secrets sont réutilisés. Les tests locaux restent
+obligatoires ; les diagnostics IMAP/SMTP et la recette isolée sont réservés au
+parcours complet. Pour modifier la configuration ou relancer ces diagnostics,
+utiliser `bash /tmp/install-veille-nas.sh --configure`. Lors d’une mise à jour, il ajoute si
 nécessaire les sections `[feedback]` et `[linkedin]`, leurs dossiers locaux et
 deux secrets de signature distincts du mot de passe de messagerie. Les demandes
 LinkedIn sont placées par défaut dans
