@@ -53,23 +53,38 @@ class PrivateInstallerTests(unittest.TestCase):
             archive = root / "fixture.tar.gz"
             with tarfile.open(archive, "w:gz") as stream:
                 stream.add(source, arcname="fixture")
-            curl = root / "curl"
-            curl.write_text(
-                '#!/bin/sh\nwhile [ "$1" != "--output" ]; do shift; done\n'
-                'cp "$FIXTURE_ARCHIVE" "$2"\n',
-                encoding="utf-8",
-            )
-            curl.chmod(0o700)
+            # DSM may mount temporary directories with noexec. A Bash
+            # function replaces curl without executing a temporary file.
             result = subprocess.run(
-                ["bash", str(ROOT / "scripts" / "install-nas.sh")],
+                [
+                    "bash",
+                    "-c",
+                    """
+                    curl() {
+                        while [[ $# -gt 1 ]]; do
+                            if [[ "$1" == "--output" ]]; then
+                                cp "$FIXTURE_ARCHIVE" "$2"
+                                return
+                            fi
+                            shift
+                        done
+                        return 1
+                    }
+                    installer=$1
+                    shift
+                    source "$installer"
+                    """,
+                    "installer-test",
+                    str(ROOT / "scripts" / "install-nas.sh"),
+                ],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 env={
                     **os.environ,
-                    "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
                     "WIZARD_STATE_FILE": str(state),
                     "FIXTURE_ARCHIVE": str(archive),
+                    "LINKEDIN_PREPARATION_ROOT": str(root / "linkedin"),
                 },
                 timeout=60,
             )
